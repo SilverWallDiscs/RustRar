@@ -477,8 +477,10 @@ fn find_7zip_executable() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::{normalize_archive_name, unique_name};
-    use std::{collections::HashSet, path::Path};
+    use super::{
+        create_archive, extract_archive, normalize_archive_name, unique_name, ArchiveFormat,
+    };
+    use std::{collections::HashSet, fs, path::Path};
 
     #[test]
     fn archive_names_use_forward_slashes() {
@@ -490,5 +492,27 @@ mod tests {
         let mut names = HashSet::new();
         assert_eq!(unique_name("photo.png".to_owned(), &mut names), "photo.png");
         assert_eq!(unique_name("photo.png".to_owned(), &mut names), "photo (2).png");
+    }
+
+    #[test]
+    fn zip_archive_round_trip_preserves_file_contents() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let source = temporary.path().join("hello.txt");
+        let archive = temporary.path().join("hello.zip");
+        let destination = temporary.path().join("extracted");
+
+        fs::write(&source, b"RustRar test payload").expect("write source");
+        create_archive(
+            std::slice::from_ref(&source),
+            &archive,
+            ArchiveFormat::Zip,
+            6,
+            |_, _| {},
+        )
+        .expect("create ZIP");
+
+        extract_archive(&archive, &destination, |_, _| {}).expect("extract ZIP");
+        let restored = fs::read(destination.join("hello.txt")).expect("read extracted file");
+        assert_eq!(restored, b"RustRar test payload");
     }
 }
