@@ -351,7 +351,7 @@ impl eframe::App for RustRarApp {
                 )
                 .fill(PANEL_RAISED)
                 .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(9);
+                .corner_radius(egui::CornerRadius::same(9));
                 if ui
                     .add_enabled(!self.working && !self.files.is_empty(), create_button)
                     .clicked()
@@ -365,7 +365,7 @@ impl eframe::App for RustRarApp {
                 )
                 .fill(PANEL)
                 .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(9);
+                .corner_radius(egui::CornerRadius::same(9));
                 if ui
                     .add_enabled(!self.working, extract_button)
                     .clicked()
@@ -384,7 +384,7 @@ impl eframe::App for RustRarApp {
                 egui::Frame::new()
                     .fill(PANEL)
                     .stroke(Stroke::new(1.0, BORDER))
-                    .corner_radius(10)
+                    .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(10.0)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -474,7 +474,7 @@ impl eframe::App for RustRarApp {
                         let add_folder = egui::Button::new("＋ Carpeta")
                             .fill(PANEL)
                             .stroke(Stroke::new(1.0, BORDER))
-                            .corner_radius(8);
+                            .corner_radius(egui::CornerRadius::same(8));
                         if ui
                             .add_enabled(!self.working, add_folder)
                             .clicked()
@@ -485,7 +485,7 @@ impl eframe::App for RustRarApp {
                         let add_files = egui::Button::new("＋ Archivos")
                             .fill(ACCENT)
                             .stroke(Stroke::new(1.0, ACCENT))
-                            .corner_radius(8);
+                            .corner_radius(egui::CornerRadius::same(8));
                         if ui
                             .add_enabled(!self.working, add_files)
                             .clicked()
@@ -501,7 +501,7 @@ impl eframe::App for RustRarApp {
                     egui::Frame::new()
                         .fill(PANEL)
                         .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(16)
+                        .corner_radius(egui::CornerRadius::same(16))
                         .inner_margin(egui::Margin::same(28))
                         .show(ui, |ui| {
                             ui.set_min_height(260.0);
@@ -533,7 +533,7 @@ impl eframe::App for RustRarApp {
                                         )
                                         .fill(PANEL_RAISED)
                                         .stroke(Stroke::new(1.0, BORDER))
-                                        .corner_radius(8),
+                                        .corner_radius(egui::CornerRadius::same(8)),
                                     )
                                     .clicked()
                                 {
@@ -556,7 +556,7 @@ impl eframe::App for RustRarApp {
                     egui::Frame::new()
                         .fill(PANEL)
                         .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(12)
+                        .corner_radius(egui::CornerRadius::same(12))
                         .inner_margin(egui::Margin::same(12))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -653,8 +653,8 @@ impl eframe::App for RustRarApp {
                     egui::Frame::new()
                         .fill(PANEL)
                         .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(10)
-                        .inner_margin(12.0)
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::same(12))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
@@ -686,8 +686,8 @@ impl eframe::App for RustRarApp {
                     egui::Frame::new()
                         .fill(PANEL)
                         .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(10)
-                        .inner_margin(12.0)
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::same(12))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
