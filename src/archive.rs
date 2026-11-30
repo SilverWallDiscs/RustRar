@@ -16,6 +16,7 @@ use zip::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchiveFormat {
+    Rrar,
     Zip,
     SevenZip,
 }
@@ -23,6 +24,7 @@ pub enum ArchiveFormat {
 impl ArchiveFormat {
     pub fn extension(self) -> &'static str {
         match self {
+            Self::Rrar => "rrar",
             Self::Zip => "zip",
             Self::SevenZip => "7z",
         }
@@ -57,6 +59,9 @@ where
     }
 
     match format {
+        ArchiveFormat::Rrar => crate::rrar::create_archive(inputs, destination, |value, message| {
+            progress(value, message);
+        }),
         ArchiveFormat::Zip => create_zip(inputs, destination, compression_level, &mut progress),
         ArchiveFormat::SevenZip => {
             if inputs.len() != 1 {
@@ -312,6 +317,9 @@ where
         .to_ascii_lowercase();
 
     match extension.as_str() {
+        "rrar" => crate::rrar::extract_archive(archive_path, destination, |value, message| {
+            progress(value, message);
+        }),
         "zip" => extract_zip(archive_path, destination, &mut progress),
         "7z" => {
             progress(0.03, "Extrayendo archivo 7Z");
