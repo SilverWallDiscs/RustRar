@@ -64,8 +64,12 @@ where
             }
 
             let source = &inputs[0];
-            if source.is_dir() && destination.starts_with(source) {
-                return Err("Guarda el archivo 7Z fuera de la carpeta que estás comprimiendo para evitar incluir el propio comprimido.".to_owned());
+            let source_path = normalized_absolute_path(source);
+            let destination_path = normalized_absolute_path(destination);
+            if source_path == destination_path
+                || (source.is_dir() && destination_path.starts_with(&source_path))
+            {
+                return Err("Guarda el archivo 7Z fuera del origen seleccionado para evitar sobrescribirlo o incluir el propio comprimido.".to_owned());
             }
 
             progress(0.03, "Preparando motor 7Z");
@@ -93,6 +97,13 @@ where
     }
 
     let target = normalized_absolute_path(destination);
+    if inputs
+        .iter()
+        .any(|input| normalized_absolute_path(input) == target)
+    {
+        return Err("El archivo de destino no puede ser el mismo que uno de los archivos de origen.".to_owned());
+    }
+
     let file = File::create(destination)
         .map_err(|error| format!("No se pudo crear el ZIP: {error}"))?;
     let mut writer = ZipWriter::new(file);
