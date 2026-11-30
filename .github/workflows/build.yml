@@ -24,6 +24,9 @@ jobs:
       - name: Cache Cargo
         uses: Swatinem/rust-cache@v2
 
+      - name: Test
+        run: cargo test --all-targets
+
       - name: Check
         run: cargo check --all-targets
 
