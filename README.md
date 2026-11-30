@@ -19,7 +19,7 @@ RustRar aims to combine the familiar workflow of WinRAR with a clean, modern exp
 
 ## Build
 
-Install the stable Rust toolchain, then run:
+Install Rust **1.93 or newer**, then run:
 
 ```powershell
 cargo run --release
