@@ -341,11 +341,18 @@ where
 
             let decoded = match codec[0] {
                 CODEC_RAW if stored_len == raw_len => payload,
-                CODEC_LZ4 => match lz4_flex::block::decompress(&payload, raw_len as usize) {
-                    Ok(data) => data,
-                    Err(error) => {
-                        file_result = Err(format!("No se pudo descomprimir un bloque de {raw_path}: {error}"));
-                        break;
+                CODEC_LZ4 => {
+                    let mut decoded = vec![0_u8; raw_len as usize];
+                    match lz4_flex::block::decompress_into(&payload, &mut decoded) {
+                        Ok(decoded_len) if decoded_len == raw_len as usize => decoded,
+                        Ok(_) => {
+                            file_result = Err(format!("El tamaño descomprimido no coincide en {raw_path}."));
+                            break;
+                        }
+                        Err(error) => {
+                            file_result = Err(format!("No se pudo descomprimir un bloque de {raw_path}: {error}"));
+                            break;
+                        }
                     }
                 },
                 CODEC_RAW => {
@@ -669,7 +676,7 @@ mod tests {
         fs::create_dir_all(source.join("nested")).expect("create source tree");
         fs::write(source.join("readme.txt"), b"RustRar custom format").expect("write text");
         fs::write(source.join("nested").join("data.bin"), vec![42_u8; 80_000]).expect("write binary");
-        fs::write(source.join("empty.dat"), []).expect("write empty");
+        fs::write(source.join("empty.dat"), b"").expect("write empty");
 
         let archive = temporary.path().join("project.rrar");
         let output = temporary.path().join("restored");
