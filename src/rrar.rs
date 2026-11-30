@@ -41,6 +41,10 @@ where
     if inputs.is_empty() {
         return Err("Añade al menos un archivo o una carpeta.".to_owned());
     }
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("No se pudo crear la carpeta de destino: {error}"))?;
+    }
     if destination.exists() {
         return Err("El archivo de destino ya existe. Elige otro nombre para evitar sobrescribir datos.".to_owned());
     }
@@ -395,7 +399,11 @@ where
             return Err(error);
         }
 
-        output.flush().map_err(io_error("finalizando un archivo extraído"))?;
+        if let Err(error) = output.flush() {
+            drop(output);
+            let _ = fs::remove_file(&temporary_path);
+            return Err(format!("No se pudo finalizar {}: {error}", output_path.display()));
+        }
         drop(output);
 
         if let Err(error) = fs::rename(&temporary_path, &output_path) {
