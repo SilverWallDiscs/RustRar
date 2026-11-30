@@ -49,7 +49,7 @@ Each block has this 13-byte header followed by its payload:
 
 The writer uses LZ4 only when the encoded block is smaller than the source block. Otherwise it stores the bytes without compression. This avoids expanding already-compressed or incompressible data.
 
-A reader must validate block sizes before allocating buffers, reject unknown codec IDs, verify the decoded length, and compare the CRC32 before committing the extracted file.
+A reader must validate block sizes before allocating buffers, reject unknown codec IDs, verify the decoded length, and compare the CRC32 before committing the extracted file. CRC32 detects accidental corruption; it is not cryptographic authentication and does not protect against deliberate tampering.
 
 ## Limits in the current implementation
 
