@@ -415,27 +415,41 @@ impl eframe::App for RustRarApp {
                         .color(MUTED),
                 );
                 ui.add_space(8.0);
-                for profile in [
-                    CompressionProfile::Fast,
-                    CompressionProfile::Balanced,
-                    CompressionProfile::Maximum,
-                ] {
-                    ui.selectable_value(
-                        &mut self.profile,
-                        profile,
-                        match profile {
-                            CompressionProfile::Fast => "Rápido",
-                            CompressionProfile::Balanced => "Equilibrado",
-                            CompressionProfile::Maximum => "Máximo",
-                        },
+                if self.format == ArchiveFormat::Rrar {
+                    ui.label(
+                        RichText::new("LZ4 rápido · bloques independientes de 1 MiB")
+                            .size(11.0)
+                            .strong()
+                            .color(ACCENT),
+                    );
+                    ui.label(
+                        RichText::new("Los bloques poco compresibles se guardan sin comprimir para evitar que crezcan.")
+                            .size(10.0)
+                            .color(MUTED),
+                    );
+                } else {
+                    for profile in [
+                        CompressionProfile::Fast,
+                        CompressionProfile::Balanced,
+                        CompressionProfile::Maximum,
+                    ] {
+                        ui.selectable_value(
+                            &mut self.profile,
+                            profile,
+                            match profile {
+                                CompressionProfile::Fast => "Rápido",
+                                CompressionProfile::Balanced => "Equilibrado",
+                                CompressionProfile::Maximum => "Máximo",
+                            },
+                        );
+                    }
+                    ui.add_space(5.0);
+                    ui.label(
+                        RichText::new("El perfil ajusta ZIP. 7Z usa los valores predeterminados de su motor.")
+                            .size(10.0)
+                            .color(MUTED),
                     );
                 }
-                ui.add_space(5.0);
-                ui.label(
-                    RichText::new("ZIP usa este perfil. RRAR prioriza velocidad con LZ4; 7Z usa sus valores predeterminados.")
-                        .size(10.0)
-                        .color(MUTED),
-                );
 
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(10.0);
