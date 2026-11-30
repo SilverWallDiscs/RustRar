@@ -68,7 +68,7 @@ impl Default for RustRarApp {
     fn default() -> Self {
         Self {
             files: Vec::new(),
-            format: ArchiveFormat::Zip,
+            format: ArchiveFormat::Rrar,
             profile: CompressionProfile::Balanced,
             receiver: None,
             working: false,
@@ -123,7 +123,7 @@ impl RustRarApp {
 
         if self.format == ArchiveFormat::SevenZip && self.files.len() > 1 {
             self.status_message =
-                "Para 7Z selecciona un solo archivo o carpeta; usa ZIP para combinar varios.".to_owned();
+                "Para 7Z selecciona un solo archivo o carpeta; usa RRAR o ZIP para combinar varios.".to_owned();
             return;
         }
 
@@ -133,12 +133,14 @@ impl RustRarApp {
         let extension = format.extension();
         let suggested_name = format!("Nuevo comprimido.{extension}");
 
+        let filter_name = match format {
+            ArchiveFormat::Rrar => "Archivo RustRar",
+            ArchiveFormat::Zip => "Archivo ZIP",
+            ArchiveFormat::SevenZip => "Archivo 7Z",
+        };
         let dialog = rfd::FileDialog::new()
             .set_file_name(&suggested_name)
-            .add_filter(
-                if format == ArchiveFormat::Zip { "Archivo ZIP" } else { "Archivo 7Z" },
-                &[extension],
-            );
+            .add_filter(filter_name, &[extension]);
 
         let Some(mut destination) = dialog.save_file() else {
             return;
@@ -174,7 +176,7 @@ impl RustRarApp {
 
         let dialog = rfd::FileDialog::new().add_filter(
             "Archivos comprimidos",
-            &["zip", "7z", "rar", "tar", "gz", "bz2", "xz", "cab", "iso"],
+            &["rrar", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "cab", "iso"],
         );
         let Some(archive_path) = dialog.pick_file() else {
             return;
@@ -387,17 +389,15 @@ impl eframe::App for RustRarApp {
                     .corner_radius(egui::CornerRadius::same(10))
                     .inner_margin(10.0)
                     .show(ui, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.selectable_value(&mut self.format, ArchiveFormat::Rrar, "RRAR  ·  Nativo");
                             ui.selectable_value(&mut self.format, ArchiveFormat::Zip, "ZIP");
-                            ui.selectable_value(
-                                &mut self.format,
-                                ArchiveFormat::SevenZip,
-                                "7Z",
-                            );
+                            ui.selectable_value(&mut self.format, ArchiveFormat::SevenZip, "7Z");
                         });
                         ui.add_space(5.0);
                         ui.label(
                             RichText::new(match self.format {
+                                ArchiveFormat::Rrar => "Formato propio · LZ4 por bloques",
                                 ArchiveFormat::Zip => "Compatibilidad amplia · Deflate",
                                 ArchiveFormat::SevenZip => "LZMA/LZMA2 · Un origen por archivo",
                             })
@@ -431,7 +431,7 @@ impl eframe::App for RustRarApp {
                 }
                 ui.add_space(5.0);
                 ui.label(
-                    RichText::new("El perfil ajusta ZIP. 7Z usa los valores predeterminados del motor.")
+                    RichText::new("ZIP usa este perfil. RRAR prioriza velocidad con LZ4; 7Z usa sus valores predeterminados.")
                         .size(10.0)
                         .color(MUTED),
                 );
@@ -439,7 +439,7 @@ impl eframe::App for RustRarApp {
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.add_space(10.0);
                     ui.label(
-                        RichText::new("ZIP y 7Z nativos en Rust")
+                        RichText::new("RRAR propio · ZIP y 7Z compatibles")
                             .size(10.0)
                             .color(SUCCESS),
                     );
@@ -541,7 +541,7 @@ impl eframe::App for RustRarApp {
                                 }
                                 ui.add_space(20.0);
                                 ui.label(
-                                    RichText::new("ZIP  ·  7Z  ·  RAR*  ·  y más")
+                                    RichText::new("RRAR  ·  ZIP  ·  7Z  ·  RAR*  ·  y más")
                                         .size(10.0)
                                         .color(MUTED),
                                 );
