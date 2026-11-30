@@ -1,0 +1,25 @@
+[package]
+name = "rust-rar"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+description = "A fast, minimal desktop archive manager built with Rust"
+license = "MIT"
+repository = "https://github.com/SilverWallDiscs/RustRar"
+
+[dependencies]
+eframe = "0.33"
+rfd = "0.15"
+walkdir = "2.5"
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
+sevenz-rust2 = { version = "0.22.2", default-features = true }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+strip = true
+
+[profile.dev]
+opt-level = 1
