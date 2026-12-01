@@ -31,7 +31,7 @@ enum UiEvent {
 enum TaskResult {
     Opened { path: PathBuf, entries: Vec<ArchiveEntry> },
     Created { path: PathBuf, entries: Vec<ArchiveEntry> },
-    Extraído { message: String },
+    Extracted { message: String },
 }
 
 struct SilverArchiveApp {
