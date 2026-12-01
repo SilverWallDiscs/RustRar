@@ -137,9 +137,7 @@ impl SilverArchiveApp {
             return;
         };
 
-        if destination.extension().is_none() {
-            destination.set_extension("svra");
-        }
+        destination.set_extension("svra");
 
         self.spawn_task(move |tx| {
             let progress_tx = tx.clone();
@@ -188,7 +186,7 @@ impl SilverArchiveApp {
             return;
         }
 
-        let Some(mut dialog) = rfd::FileDialog::new().pick_folder() else {
+        let Some(dialog) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
         if dialog.as_os_str().is_empty() {
