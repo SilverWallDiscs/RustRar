@@ -971,6 +971,23 @@ mod tests {
     }
 
     #[test]
+    fn index_reader_rejects_truncated_block_payloads() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let source = temporary.path().join("payload.bin");
+        let archive = temporary.path().join("payload.svra");
+
+        fs::write(&source, vec![3_u8; 40_000]).expect("write source");
+        create_archive(&[source], &archive, |_, _| {}).expect("create SVRA");
+
+        let file = fs::OpenOptions::new().write(true).open(&archive).expect("open archive");
+        let length = file.metadata().expect("archive metadata").len();
+        file.set_len(length - 1).expect("truncate archive");
+        drop(file);
+
+        assert!(super::list_entries(&archive).is_err());
+    }
+
+    #[test]
     fn archive_names_are_unique_without_case_sensitivity() {
         let mut used = std::collections::HashSet::new();
         assert_eq!(unique_archive_path("Photo.png".to_owned(), &mut used), "Photo.png");
