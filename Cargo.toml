@@ -3,7 +3,7 @@ name = "silverarchive"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.93"
-description = "A fast, minimal desktop archive manager built with Rust"
+description = "A native SilverArchive explorer and SVRA compression tool built in Rust"
 license = "MIT"
 repository = "https://github.com/SilverWallDiscs/RustRar"
 
