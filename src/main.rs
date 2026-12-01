@@ -1,783 +1,748 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod archive;
-mod rrar;
+mod svra;
 
 use std::{
-    path::PathBuf,
+    collections::HashSet,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, Sender, TryRecvError},
     thread,
     time::Duration,
 };
 
-use archive::ArchiveFormat;
 use eframe::egui::{self, Align, Color32, Layout, RichText, Stroke};
+use svra::ArchiveEntry;
 
-const BG: Color32 = Color32::from_rgb(11, 13, 17);
-const PANEL: Color32 = Color32::from_rgb(17, 20, 27);
-const PANEL_RAISED: Color32 = Color32::from_rgb(23, 27, 36);
-const BORDER: Color32 = Color32::from_rgb(39, 45, 58);
-const TEXT: Color32 = Color32::from_rgb(232, 235, 242);
-const MUTED: Color32 = Color32::from_rgb(137, 146, 163);
-const ACCENT: Color32 = Color32::from_rgb(160, 147, 255);
-const SUCCESS: Color32 = Color32::from_rgb(111, 209, 164);
-const ERROR: Color32 = Color32::from_rgb(255, 125, 135);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CompressionProfile {
-    Fast,
-    Balanced,
-    Maximum,
-}
-
-impl CompressionProfile {
-    fn zip_level(self) -> u8 {
-        match self {
-            Self::Fast => 1,
-            Self::Balanced => 6,
-            Self::Maximum => 9,
-        }
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Self::Fast => "Rápido",
-            Self::Balanced => "Equilibrado",
-            Self::Maximum => "Máximo",
-        }
-    }
-}
+const BG: Color32 = Color32::from_rgb(10, 12, 15);
+const SIDEBAR: Color32 = Color32::from_rgb(14, 17, 21);
+const PANEL: Color32 = Color32::from_rgb(18, 22, 27);
+const PANEL_HOVER: Color32 = Color32::from_rgb(25, 31, 38);
+const BORDER: Color32 = Color32::from_rgb(38, 46, 55);
+const TEXT: Color32 = Color32::from_rgb(230, 235, 240);
+const MUTED: Color32 = Color32::from_rgb(132, 145, 158);
+const ACCENT: Color32 = Color32::from_rgb(118, 174, 255);
+const GOOD: Color32 = Color32::from_rgb(105, 197, 151);
+const BAD: Color32 = Color32::from_rgb(224, 116, 116);
 
 enum UiEvent {
     Progress { value: f32, message: String },
-    Done { success: bool, message: String },
+    Finished(Result<TaskResult, String>),
 }
 
-struct RustRarApp {
-    files: Vec<PathBuf>,
-    format: ArchiveFormat,
-    profile: CompressionProfile,
+enum TaskResult {
+    Opened { path: PathBuf, entries: Vec<ArchiveEntry> },
+    Created { path: PathBuf, entries: Vec<ArchiveEntry> },
+    Extracted { message: String },
+}
+
+struct SilverArchiveApp {
+    archive_path: Option<PathBuf>,
+    entries: Vec<ArchiveEntry>,
+    current_folder: String,
+    search: String,
+    selected: HashSet<String>,
+    focused: Option<String>,
     receiver: Option<Receiver<UiEvent>>,
-    working: bool,
+    busy: bool,
     progress: f32,
-    operation_message: String,
-    status_message: String,
-    last_result: Option<(bool, String)>,
+    operation: String,
+    status: String,
+    status_error: bool,
 }
 
-impl Default for RustRarApp {
+impl Default for SilverArchiveApp {
     fn default() -> Self {
         Self {
-            files: Vec::new(),
-            format: ArchiveFormat::Rrar,
-            profile: CompressionProfile::Balanced,
+            archive_path: None,
+            entries: Vec::new(),
+            current_folder: String::new(),
+            search: String::new(),
+            selected: HashSet::new(),
+            focused: None,
             receiver: None,
-            working: false,
+            busy: false,
             progress: 0.0,
-            operation_message: "Listo para trabajar".to_owned(),
-            status_message: "Añade archivos para comenzar".to_owned(),
-            last_result: None,
+            operation: "Ready".to_owned(),
+            status: "Open a SilverArchive file or create a new one.".to_owned(),
+            status_error: false,
         }
     }
 }
 
-impl RustRarApp {
+impl SilverArchiveApp {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        apply_theme(&cc.egui_ctx);
+        set_theme(&cc.egui_ctx);
         Self::default()
-    }
-
-    fn add_paths(&mut self, paths: Vec<PathBuf>) {
-        let mut added = 0;
-        for path in paths {
-            if path.exists() && !self.files.contains(&path) {
-                self.files.push(path);
-                added += 1;
-            }
-        }
-
-        if added > 0 {
-            self.status_message = format!(
-                "{} elemento(s) añadido(s) a la lista",
-                added
-            );
-            self.last_result = None;
-        }
-    }
-
-    fn pick_files(&mut self) {
-        if let Some(paths) = rfd::FileDialog::new().pick_files() {
-            self.add_paths(paths);
-        }
-    }
-
-    fn pick_folder(&mut self) {
-        if let Some(path) = rfd::FileDialog::new().pick_folder() {
-            self.add_paths(vec![path]);
-        }
-    }
-
-    fn start_create(&mut self) {
-        if self.working || self.files.is_empty() {
-            return;
-        }
-
-        if self.format == ArchiveFormat::SevenZip && self.files.len() > 1 {
-            self.status_message =
-                "Para 7Z selecciona un solo archivo o carpeta; usa RRAR o ZIP para combinar varios.".to_owned();
-            return;
-        }
-
-        let format = self.format;
-        let profile = self.profile;
-        let inputs = self.files.clone();
-        let extension = format.extension();
-        let suggested_name = format!("Nuevo comprimido.{extension}");
-
-        let filter_name = match format {
-            ArchiveFormat::Rrar => "Archivo RustRar",
-            ArchiveFormat::Zip => "Archivo ZIP",
-            ArchiveFormat::SevenZip => "Archivo 7Z",
-        };
-        let dialog = rfd::FileDialog::new()
-            .set_file_name(&suggested_name)
-            .add_filter(filter_name, &[extension]);
-
-        let Some(mut destination) = dialog.save_file() else {
-            return;
-        };
-
-        if destination.extension().is_none() {
-            destination.set_extension(extension);
-        }
-
-        self.last_result = None;
-        self.spawn_task(move |tx| {
-            let progress_tx = tx.clone();
-            archive::create_archive(
-                &inputs,
-                &destination,
-                format,
-                profile.zip_level(),
-                |value, message| {
-                    let _ = progress_tx.send(UiEvent::Progress {
-                        value,
-                        message: message.to_owned(),
-                    });
-                },
-            )
-            .map(|_| format!("Comprimido creado: {}", destination.display()))
-        });
-    }
-
-    fn start_extract(&mut self) {
-        if self.working {
-            return;
-        }
-
-        let dialog = rfd::FileDialog::new().add_filter(
-            "Archivos comprimidos",
-            &["rrar", "zip", "7z", "rar", "tar", "gz", "bz2", "xz", "cab", "iso"],
-        );
-        let Some(archive_path) = dialog.pick_file() else {
-            return;
-        };
-
-        let mut destination_dialog = rfd::FileDialog::new();
-        if let Some(parent) = archive_path.parent() {
-            destination_dialog = destination_dialog.set_directory(parent);
-        }
-        let Some(destination) = destination_dialog.pick_folder() else {
-            return;
-        };
-
-        self.last_result = None;
-        self.spawn_task(move |tx| {
-            let progress_tx = tx.clone();
-            archive::extract_archive(&archive_path, &destination, |value, message| {
-                let _ = progress_tx.send(UiEvent::Progress {
-                    value,
-                    message: message.to_owned(),
-                });
-            })
-            .map(|_| format!("Contenido extraído en: {}", destination.display()))
-        });
     }
 
     fn spawn_task<F>(&mut self, task: F)
     where
-        F: FnOnce(Sender<UiEvent>) -> Result<String, String> + Send + 'static,
+        F: FnOnce(Sender<UiEvent>) -> Result<TaskResult, String> + Send + 'static,
     {
         let (tx, rx) = mpsc::channel();
         self.receiver = Some(rx);
-        self.working = true;
+        self.busy = true;
         self.progress = 0.0;
-        self.operation_message = "Iniciando operación...".to_owned();
-        self.status_message = "Operación en curso".to_owned();
+        self.operation = "Starting...".to_owned();
+        self.status = "Working".to_owned();
+        self.status_error = false;
 
         thread::spawn(move || {
             let worker_tx = tx.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(worker_tx)))
-                .unwrap_or_else(|_| Err("La operación terminó inesperadamente.".to_owned()));
-
-            let (success, message) = match result {
-                Ok(message) => (true, message),
-                Err(message) => (false, message),
-            };
-            let _ = tx.send(UiEvent::Done { success, message });
+                .unwrap_or_else(|_| Err("The operation stopped unexpectedly.".to_owned()));
+            let _ = tx.send(UiEvent::Finished(result));
         });
     }
 
-    fn poll_events(&mut self) {
-        let mut clear_receiver = false;
+    fn open_archive(&mut self, path: PathBuf) {
+        if self.busy {
+            return;
+        }
 
-        if let Some(receiver) = self.receiver.as_ref() {
+        self.spawn_task(move |tx| {
+            let _ = tx.send(UiEvent::Progress {
+                value: 0.05,
+                message: "Reading SVRA directory...".to_owned(),
+            });
+            let entries = svra::list_entries(&path)?;
+            Ok(TaskResult::Opened { path, entries })
+        });
+    }
+
+    fn create_from_files(&mut self) {
+        let Some(sources) = rfd::FileDialog::new().pick_files() else {
+            return;
+        };
+        self.create_archive(sources);
+    }
+
+    fn create_from_folder(&mut self) {
+        let Some(folder) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        self.create_archive(vec![folder]);
+    }
+
+    fn create_archive(&mut self, sources: Vec<PathBuf>) {
+        if self.busy || sources.is_empty() {
+            return;
+        }
+
+        let Some(mut destination) = rfd::FileDialog::new()
+            .set_file_name("New archive.svra")
+            .add_filter("SilverArchive", &["svra"])
+            .save_file()
+        else {
+            return;
+        };
+
+        if destination.extension().is_none() {
+            destination.set_extension("svra");
+        }
+
+        self.spawn_task(move |tx| {
+            let progress_tx = tx.clone();
+            svra::create_archive(&sources, &destination, |value, message| {
+                let _ = progress_tx.send(UiEvent::Progress {
+                    value,
+                    message: message.to_owned(),
+                });
+            })?;
+            let entries = svra::list_entries(&destination)?;
+            Ok(TaskResult::Created {
+                path: destination,
+                entries,
+            })
+        });
+    }
+
+    fn extract_selected(&mut self) {
+        if self.busy {
+            return;
+        }
+        let Some(archive_path) = self.archive_path.clone() else {
+            return;
+        };
+
+        let selected_directories = self.entries
+            .iter()
+            .filter(|entry| entry.is_directory && self.selected.contains(&entry.path))
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>();
+
+        let paths = self.entries
+            .iter()
+            .filter(|entry| {
+                self.selected.contains(&entry.path)
+                    || selected_directories.iter().any(|folder| {
+                        entry.path.starts_with(&format!("{folder}/"))
+                    })
+            })
+            .map(|entry| entry.path.clone())
+            .collect::<Vec<_>>();
+
+        if paths.is_empty() {
+            self.status = "Select one or more files or folders first.".to_owned();
+            self.status_error = true;
+            return;
+        }
+
+        let Some(mut dialog) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+        if dialog.as_os_str().is_empty() {
+            return;
+        }
+
+        self.spawn_task(move |tx| {
+            let progress_tx = tx.clone();
+            svra::extract_selected(&archive_path, &dialog, &paths, |value, message| {
+                let _ = progress_tx.send(UiEvent::Progress {
+                    value,
+                    message: message.to_owned(),
+                });
+            })?;
+            Ok(TaskResult::Extracted {
+                message: format!("Extracted {} selected item(s).", paths.len()),
+            })
+        });
+    }
+
+    fn extract_all(&mut self) {
+        if self.busy {
+            return;
+        }
+        let Some(archive_path) = self.archive_path.clone() else {
+            return;
+        };
+        let Some(destination) = rfd::FileDialog::new().pick_folder() else {
+            return;
+        };
+
+        self.spawn_task(move |tx| {
+            let progress_tx = tx.clone();
+            svra::extract_archive(&archive_path, &destination, |value, message| {
+                let _ = progress_tx.send(UiEvent::Progress {
+                    value,
+                    message: message.to_owned(),
+                });
+            })?;
+            Ok(TaskResult::Extracted {
+                message: format!("Extracted archive to {}.", destination.display()),
+            })
+        });
+    }
+
+    fn refresh(&mut self) {
+        if let Some(path) = self.archive_path.clone() {
+            self.open_archive(path);
+        }
+    }
+
+    fn poll_events(&mut self) {
+        let mut received = Vec::new();
+        if let Some(receiver) = &self.receiver {
             loop {
                 match receiver.try_recv() {
-                    Ok(UiEvent::Progress { value, message }) => {
-                        self.progress = value.clamp(0.0, 1.0);
-                        self.operation_message = message;
+                    Ok(event) => received.push(event),
+                    Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+                }
+            }
+        }
+
+        let mut finished = false;
+        for event in received {
+            match event {
+                UiEvent::Progress { value, message } => {
+                    self.progress = value.clamp(0.0, 1.0);
+                    self.operation = message;
+                }
+                UiEvent::Finished(result) => {
+                    finished = true;
+                    self.busy = false;
+                    match result {
+                        Ok(TaskResult::Opened { path, entries })
+                        | Ok(TaskResult::Created { path, entries }) => {
+                            let count = entries.len();
+                            self.archive_path = Some(path);
+                            self.entries = entries;
+                            self.current_folder.clear();
+                            self.search.clear();
+                            self.selected.clear();
+                            self.focused = None;
+                            self.progress = 1.0;
+                            self.status = format!("Loaded archive. {count} entries indexed.");
+                            self.status_error = false;
+                            self.operation = "Archive ready".to_owned();
+                        }
+                        Ok(TaskResult::Extracted { message }) => {
+                            self.progress = 1.0;
+                            self.status = message;
+                            self.status_error = false;
+                            self.operation = "Extraction complete".to_owned();
+                        }
+                        Err(error) => {
+                            self.status = error;
+                            self.status_error = true;
+                            self.operation = "Operation failed".to_owned();
+                        }
                     }
-                    Ok(UiEvent::Done { success, message }) => {
-                        self.working = false;
-                        self.progress = if success { 1.0 } else { self.progress };
-                        self.status_message = message.clone();
-                        self.last_result = Some((success, message));
-                        clear_receiver = true;
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => {
-                        self.working = false;
-                        self.status_message = "La tarea se cerró antes de terminar.".to_owned();
-                        clear_receiver = true;
+                }
+            }
+        }
+
+        if finished {
+            self.receiver = None;
+        }
+    }
+
+    fn visible_entries(&self) -> Vec<ArchiveEntry> {
+        let query = self.search.trim().to_lowercase();
+        let mut entries = self.entries
+            .iter()
+            .filter(|entry| {
+                if !query.is_empty() {
+                    return entry.path.to_lowercase().contains(&query);
+                }
+                immediate_child(&entry.path, &self.current_folder)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+
+        entries.sort_by(|left, right| {
+            right.is_directory.cmp(&left.is_directory)
+                .then_with(|| entry_name(&left.path).to_lowercase().cmp(&entry_name(&right.path).to_lowercase()))
+        });
+        entries
+    }
+
+    fn selected_entry(&self) -> Option<&ArchiveEntry> {
+        let path = self.focused.as_ref()?;
+        self.entries.iter().find(|entry| &entry.path == path)
+    }
+
+    fn navigate_to(&mut self, folder: String) {
+        self.current_folder = folder;
+        self.selected.clear();
+        self.focused = None;
+        self.search.clear();
+    }
+
+    fn total_original_size(&self) -> u64 {
+        self.entries.iter().filter(|entry| !entry.is_directory).map(|entry| entry.size).sum()
+    }
+
+    fn selected_count(&self) -> usize {
+        self.selected.len()
+    }
+}
+
+impl eframe::App for SilverArchiveApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_events();
+
+        let dropped = ctx.input(|input| input.raw.dropped_files.clone());
+        if !self.busy {
+            for file in dropped {
+                if let Some(path) = file.path {
+                    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svra")) {
+                        self.open_archive(path);
                         break;
                     }
                 }
             }
         }
 
-        if clear_receiver {
-            self.receiver = None;
-        }
-    }
+        let mut open_clicked = false;
+        let mut create_files_clicked = false;
+        let mut create_folder_clicked = false;
+        let mut extract_selected_clicked = false;
+        let mut extract_all_clicked = false;
+        let mut refresh_clicked = false;
+        let mut navigate_root = false;
+        let mut navigate_folder = None;
 
-    fn total_selected_size(&self) -> u64 {
-        self.files
-            .iter()
-            .filter_map(|path| std::fs::metadata(path).ok())
-            .filter(|metadata| metadata.is_file())
-            .map(|metadata| metadata.len())
-            .sum()
-    }
-}
-
-impl eframe::App for RustRarApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_events();
-
-        let dropped_files = ctx.input(|input| input.raw.dropped_files.clone());
-        let dropped_paths = dropped_files
-            .into_iter()
-            .filter_map(|file| file.path)
-            .collect::<Vec<_>>();
-        if !dropped_paths.is_empty() && !self.working {
-            self.add_paths(dropped_paths);
-        }
-
-        let mut request_add_files = false;
-        let mut request_add_folder = false;
-        let mut request_create = false;
-        let mut request_extract = false;
-        let mut clear_files = false;
-        let mut remove_index = None;
-
-        egui::TopBottomPanel::top("header")
-            .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::same(16)))
+        egui::TopBottomPanel::top("top_header")
+            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(egui::Margin::same(16)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new("⬡")
-                            .size(27.0)
-                            .color(ACCENT)
-                            .strong(),
-                    );
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("RustRar").size(20.0).strong().color(TEXT));
-                        ui.label(
-                            RichText::new("ARCHIVE MANAGER")
-                                .size(9.0)
-                                .strong()
-                                .color(MUTED),
-                        );
+                        ui.label(RichText::new("SilverArchive").size(21.0).strong().color(TEXT));
+                        ui.label(RichText::new("SVRA FILE EXPLORER").size(9.0).strong().color(MUTED));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new("OBSIDIAN  ·  v0.1.0")
-                                .size(10.0)
-                                .color(MUTED),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("●").color(if self.working { ACCENT } else { SUCCESS }));
-                        ui.label(
-                            RichText::new(if self.working { "Procesando" } else { "En reposo" })
-                                .size(11.0)
-                                .color(MUTED),
-                        );
+                        let state = if self.busy { "WORKING" } else if self.archive_path.is_some() { "ARCHIVE OPEN" } else { "NO ARCHIVE" };
+                        ui.label(RichText::new(state).size(9.0).strong().color(if self.busy { ACCENT } else { MUTED }));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("SVRA  /  FORMAT 1").size(9.0).color(MUTED));
                     });
                 });
             });
 
-        egui::SidePanel::left("sidebar")
-            .exact_width(224.0)
-            .resizable(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(BG)
-                    .inner_margin(egui::Margin {
-                        left: 16,
-                        right: 16,
-                        top: 20,
-                        bottom: 16,
-                    }),
-            )
+        egui::TopBottomPanel::top("toolbar")
+            .frame(egui::Frame::new().fill(PANEL).inner_margin(egui::Margin::symmetric(14, 10)))
             .show(ctx, |ui| {
-                ui.label(
-                    RichText::new("OPERACIONES")
-                        .size(10.0)
-                        .strong()
-                        .color(MUTED),
-                );
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add_enabled(!self.busy, egui::Button::new("Open archive")).clicked() {
+                        open_clicked = true;
+                    }
+                    if ui.add_enabled(!self.busy, egui::Button::new("Create from files")).clicked() {
+                        create_files_clicked = true;
+                    }
+                    if ui.add_enabled(!self.busy, egui::Button::new("Create from folder")).clicked() {
+                        create_folder_clicked = true;
+                    }
+                    ui.separator();
+                    if ui.add_enabled(!self.busy && !self.selected.is_empty(), egui::Button::new("Extract selected")).clicked() {
+                        extract_selected_clicked = true;
+                    }
+                    if ui.add_enabled(!self.busy && self.archive_path.is_some(), egui::Button::new("Extract all")).clicked() {
+                        extract_all_clicked = true;
+                    }
+                    if ui.add_enabled(!self.busy && self.archive_path.is_some(), egui::Button::new("Refresh")).clicked() {
+                        refresh_clicked = true;
+                    }
+                });
+            });
+
+        egui::SidePanel::left("folder_sidebar")
+            .default_width(238.0)
+            .width_range(190.0..=310.0)
+            .resizable(true)
+            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(egui::Margin::same(12)))
+            .show(ctx, |ui| {
+                ui.label(RichText::new("ARCHIVE STRUCTURE").size(9.0).strong().color(MUTED));
                 ui.add_space(10.0);
 
-                let create_button = egui::Button::new(
-                    RichText::new("＋   Crear comprimido").color(TEXT).strong(),
-                )
-                .fill(PANEL_RAISED)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(egui::CornerRadius::same(9));
-                if ui
-                    .add_enabled(!self.working && !self.files.is_empty(), create_button)
-                    .clicked()
-                {
-                    request_create = true;
+                let root_label = self.archive_path.as_ref()
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "Archive root".to_owned());
+
+                if ui.selectable_label(self.current_folder.is_empty(), RichText::new(root_label).strong()).clicked() {
+                    navigate_root = true;
                 }
 
-                ui.add_space(8.0);
-                let extract_button = egui::Button::new(
-                    RichText::new("⇩   Extraer archivo").color(TEXT),
-                )
-                .fill(PANEL)
-                .stroke(Stroke::new(1.0, BORDER))
-                .corner_radius(egui::CornerRadius::same(9));
-                if ui
-                    .add_enabled(!self.working, extract_button)
-                    .clicked()
-                {
-                    request_extract = true;
-                }
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let mut folders = self.entries.iter()
+                        .filter(|entry| entry.is_directory)
+                        .map(|entry| entry.path.clone())
+                        .collect::<Vec<_>>();
+                    folders.sort_by_key(|path| (path.matches('/').count(), path.to_lowercase()));
+                    folders.dedup();
 
-                ui.add_space(26.0);
-                ui.label(
-                    RichText::new("FORMATO DE SALIDA")
-                        .size(10.0)
-                        .strong()
-                        .color(MUTED),
-                );
-                ui.add_space(8.0);
-                egui::Frame::new()
-                    .fill(PANEL)
-                    .stroke(Stroke::new(1.0, BORDER))
-                    .corner_radius(egui::CornerRadius::same(10))
-                    .inner_margin(10.0)
-                    .show(ui, |ui| {
-                        ui.vertical(|ui| {
-                            ui.selectable_value(&mut self.format, ArchiveFormat::Rrar, "RRAR  ·  Nativo");
-                            ui.selectable_value(&mut self.format, ArchiveFormat::Zip, "ZIP");
-                            ui.selectable_value(&mut self.format, ArchiveFormat::SevenZip, "7Z");
+                    for folder in folders {
+                        let depth = folder.matches('/').count();
+                        let selected = self.current_folder == folder;
+                        ui.horizontal(|ui| {
+                            ui.add_space((depth * 13) as f32);
+                            let label = format!("DIR  {}", entry_name(&folder));
+                            if ui.selectable_label(selected, label).clicked() {
+                                navigate_folder = Some(folder.clone());
+                            }
                         });
-                        ui.add_space(5.0);
-                        ui.label(
-                            RichText::new(match self.format {
-                                ArchiveFormat::Rrar => "Formato propio · LZ4 por bloques",
-                                ArchiveFormat::Zip => "Compatibilidad amplia · Deflate",
-                                ArchiveFormat::SevenZip => "LZMA/LZMA2 · Un origen por archivo",
-                            })
-                            .size(10.0)
-                            .color(MUTED),
-                        );
-                    });
-
-                ui.add_space(20.0);
-                ui.label(
-                    RichText::new("PERFIL DE COMPRESIÓN")
-                        .size(10.0)
-                        .strong()
-                        .color(MUTED),
-                );
-                ui.add_space(8.0);
-                if self.format == ArchiveFormat::Rrar {
-                    ui.label(
-                        RichText::new("LZ4 rápido · bloques independientes de 1 MiB")
-                            .size(11.0)
-                            .strong()
-                            .color(ACCENT),
-                    );
-                    ui.label(
-                        RichText::new("Los bloques poco compresibles se guardan sin comprimir para evitar que crezcan.")
-                            .size(10.0)
-                            .color(MUTED),
-                    );
-                } else {
-                    for profile in [
-                        CompressionProfile::Fast,
-                        CompressionProfile::Balanced,
-                        CompressionProfile::Maximum,
-                    ] {
-                        ui.selectable_value(
-                            &mut self.profile,
-                            profile,
-                            match profile {
-                                CompressionProfile::Fast => "Rápido",
-                                CompressionProfile::Balanced => "Equilibrado",
-                                CompressionProfile::Maximum => "Máximo",
-                            },
-                        );
                     }
-                    ui.add_space(5.0);
-                    ui.label(
-                        RichText::new("El perfil ajusta ZIP. 7Z usa los valores predeterminados de su motor.")
-                            .size(10.0)
-                            .color(MUTED),
-                    );
-                }
-
-                ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-                    ui.add_space(10.0);
-                    ui.label(
-                        RichText::new("RRAR propio · ZIP y 7Z compatibles")
-                            .size(10.0)
-                            .color(SUCCESS),
-                    );
-                    ui.label(
-                        RichText::new("RAR: extracción opcional con 7-Zip instalado")
-                            .size(10.0)
-                            .color(MUTED),
-                    );
-                    ui.separator();
-                    ui.label(
-                        RichText::new("HECHO PARA WINDOWS")
-                            .size(9.0)
-                            .strong()
-                            .color(MUTED),
-                    );
                 });
+            });
+
+        egui::SidePanel::right("inspector")
+            .default_width(254.0)
+            .width_range(210.0..=330.0)
+            .resizable(true)
+            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(egui::Margin::same(14)))
+            .show(ctx, |ui| {
+                ui.label(RichText::new("INSPECTOR").size(9.0).strong().color(MUTED));
+                ui.add_space(14.0);
+
+                if let Some(entry) = self.selected_entry() {
+                    ui.label(RichText::new(entry_name(&entry.path)).size(15.0).strong().color(TEXT));
+                    ui.label(RichText::new(if entry.is_directory { "FOLDER" } else { "FILE" }).size(9.0).strong().color(ACCENT));
+                    ui.add_space(12.0);
+                    ui.separator();
+                    detail_row(ui, "Original size", &format_bytes(if entry.is_directory { folder_size(&self.entries, &entry.path) } else { entry.size }));
+                    if !entry.is_directory {
+                        detail_row(ui, "Stored data", &format_bytes(entry.packed_size));
+                        let ratio = if entry.size > 0 {
+                            (1.0 - entry.packed_size as f64 / entry.size as f64) * 100.0
+                        } else { 0.0 };
+                        detail_row(ui, "Saved", &format!("{ratio:.1}%"));
+                    } else {
+                        detail_row(ui, "Items", &folder_item_count(&self.entries, &entry.path).to_string());
+                    }
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("PATH INSIDE ARCHIVE").size(9.0).strong().color(MUTED));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(&entry.path).size(10.0).color(TEXT));
+                } else if let Some(path) = &self.archive_path {
+                    ui.label(RichText::new("Archive information").size(14.0).strong().color(TEXT));
+                    ui.add_space(12.0);
+                    detail_row(ui, "Entries", &self.entries.len().to_string());
+                    detail_row(ui, "Files", &self.entries.iter().filter(|entry| !entry.is_directory).count().to_string());
+                    detail_row(ui, "Folders", &self.entries.iter().filter(|entry| entry.is_directory).count().to_string());
+                    detail_row(ui, "Original size", &format_bytes(self.total_original_size()));
+                    if let Ok(metadata) = std::fs::metadata(path) {
+                        detail_row(ui, "Archive size", &format_bytes(metadata.len()));
+                    }
+                    ui.add_space(12.0);
+                    ui.label(RichText::new("ARCHIVE LOCATION").size(9.0).strong().color(MUTED));
+                    ui.label(RichText::new(path.display().to_string()).size(10.0).color(TEXT));
+                } else {
+                    ui.label(RichText::new("Nothing selected").color(MUTED));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Open a .svra archive to inspect its files, folders and stored sizes.").size(11.0).color(MUTED));
+                }
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(24)))
+            .frame(egui::Frame::new().fill(BG).inner_margin(egui::Margin::same(18)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.heading(RichText::new("Tus archivos").size(25.0).color(TEXT));
-                        ui.label(
-                            RichText::new("Prepara, comprime y extrae desde un solo lugar.")
-                                .size(12.0)
-                                .color(MUTED),
-                        );
+                        let title = if self.current_folder.is_empty() {
+                            "Archive contents".to_owned()
+                        } else {
+                            entry_name(&self.current_folder).to_owned()
+                        };
+                        ui.heading(RichText::new(title).size(20.0).color(TEXT));
+                        ui.label(RichText::new(format!("{} entries  /  {} original", self.entries.len(), format_bytes(self.total_original_size()))).size(10.0).color(MUTED));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let add_folder = egui::Button::new("＋ Carpeta")
-                            .fill(PANEL)
-                            .stroke(Stroke::new(1.0, BORDER))
-                            .corner_radius(egui::CornerRadius::same(8));
-                        if ui
-                            .add_enabled(!self.working, add_folder)
-                            .clicked()
-                        {
-                            request_add_folder = true;
-                        }
-
-                        let add_files = egui::Button::new("＋ Archivos")
-                            .fill(ACCENT)
-                            .stroke(Stroke::new(1.0, ACCENT))
-                            .corner_radius(egui::CornerRadius::same(8));
-                        if ui
-                            .add_enabled(!self.working, add_files)
-                            .clicked()
-                        {
-                            request_add_files = true;
-                        }
+                        ui.add_sized([200.0, 28.0], egui::TextEdit::singleline(&mut self.search).hint_text("Search this archive"));
                     });
                 });
 
-                ui.add_space(20.0);
-
-                if self.files.is_empty() {
-                    egui::Frame::new()
-                        .fill(PANEL)
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(egui::CornerRadius::same(16))
-                        .inner_margin(egui::Margin::same(28))
-                        .show(ui, |ui| {
-                            ui.set_min_height(260.0);
-                            ui.vertical_centered(|ui| {
-                                ui.add_space(28.0);
-                                ui.label(
-                                    RichText::new("⇧")
-                                        .size(42.0)
-                                        .color(ACCENT)
-                                        .strong(),
-                                );
-                                ui.add_space(8.0);
-                                ui.label(
-                                    RichText::new("Arrastra tus archivos aquí")
-                                        .size(20.0)
-                                        .strong()
-                                        .color(TEXT),
-                                );
-                                ui.label(
-                                    RichText::new("o selecciónalos desde tu equipo")
-                                        .size(12.0)
-                                        .color(MUTED),
-                                );
-                                ui.add_space(18.0);
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new("Seleccionar archivos").color(TEXT),
-                                        )
-                                        .fill(PANEL_RAISED)
-                                        .stroke(Stroke::new(1.0, BORDER))
-                                        .corner_radius(egui::CornerRadius::same(8)),
-                                    )
-                                    .clicked()
-                                {
-                                    request_add_files = true;
+                ui.add_space(12.0);
+                egui::Frame::new()
+                    .fill(PANEL)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .corner_radius(egui::CornerRadius::same(7))
+                    .inner_margin(egui::Margin::symmetric(10, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.selectable_label(self.current_folder.is_empty(), "Archive").clicked() {
+                                navigate_root = true;
+                            }
+                            let parts = self.current_folder.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
+                            let mut path = String::new();
+                            for part in parts {
+                                path.push_str(if path.is_empty() { "" } else { "/" });
+                                path.push_str(part);
+                                ui.label(RichText::new("/").color(MUTED));
+                                if ui.selectable_label(false, part).clicked() {
+                                    navigate_folder = Some(path.clone());
                                 }
-                                ui.add_space(20.0);
-                                ui.label(
-                                    RichText::new("RRAR  ·  ZIP  ·  7Z  ·  RAR*  ·  y más")
-                                        .size(10.0)
-                                        .color(MUTED),
-                                );
-                                ui.label(
-                                    RichText::new("* RAR y otros formatos requieren 7-Zip instalado.")
-                                        .size(10.0)
-                                        .color(MUTED),
-                                );
-                            });
+                            }
+                            if !self.search.is_empty() {
+                                ui.label(RichText::new("SEARCH RESULTS").size(9.0).strong().color(ACCENT));
+                            }
                         });
-                } else {
-                    egui::Frame::new()
-                        .fill(PANEL)
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(egui::CornerRadius::same(12))
-                        .inner_margin(egui::Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(format!("ELEMENTOS SELECCIONADOS  ·  {}", self.files.len()))
-                                        .size(10.0)
-                                        .strong()
-                                        .color(MUTED),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.small_button("Limpiar lista").clicked() && !self.working {
-                                        clear_files = true;
-                                    }
-                                    ui.label(
-                                        RichText::new(format_bytes(self.total_selected_size()))
-                                            .size(10.0)
-                                            .color(MUTED),
-                                    );
-                                });
-                            });
-                            ui.separator();
+                    });
 
-                            egui::ScrollArea::vertical()
-                                .auto_shrink([false, false])
-                                .max_height(370.0)
-                                .show(ui, |ui| {
-                                    for (index, path) in self.files.iter().enumerate() {
-                                        ui.horizontal(|ui| {
-                                            let is_directory = path.is_dir();
-                                            ui.label(
-                                                RichText::new(if is_directory { "▰" } else { "▤" })
-                                                    .size(17.0)
-                                                    .color(if is_directory { ACCENT } else { MUTED }),
-                                            );
-                                            ui.vertical(|ui| {
-                                                let name = path
-                                                    .file_name()
-                                                    .map(|value| value.to_string_lossy().into_owned())
-                                                    .unwrap_or_else(|| path.display().to_string());
-                                                ui.label(
-                                                    RichText::new(name)
-                                                        .size(12.0)
-                                                        .strong()
-                                                        .color(TEXT),
-                                                );
-                                                ui.label(
-                                                    RichText::new(path.display().to_string())
-                                                        .size(9.0)
-                                                        .color(MUTED),
-                                                );
-                                            });
-                                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                if ui
-                                                    .add_enabled(!self.working, egui::Button::new(
-                                                        RichText::new("×").color(MUTED),
-                                                    ).frame(false))
-                                                    .clicked()
-                                                {
-                                                    remove_index = Some(index);
-                                                }
-                                                let size = std::fs::metadata(path)
-                                                    .ok()
-                                                    .filter(|metadata| metadata.is_file())
-                                                    .map(|metadata| format_bytes(metadata.len()))
-                                                    .unwrap_or_else(|| "Carpeta".to_owned());
-                                                ui.label(
-                                                    RichText::new(size)
-                                                        .size(10.0)
-                                                        .color(MUTED),
-                                                );
-                                            });
-                                        });
-                                        if index + 1 < self.files.len() {
-                                            ui.add_space(3.0);
-                                            ui.separator();
-                                        }
-                                    }
-                                });
-                        });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("NAME").size(9.0).strong().color(MUTED));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new("STORED").size(9.0).strong().color(MUTED));
+                        ui.add_space(54.0);
+                        ui.label(RichText::new("ORIGINAL").size(9.0).strong().color(MUTED));
+                        ui.add_space(58.0);
+                        ui.label(RichText::new("TYPE").size(9.0).strong().color(MUTED));
+                    });
+                });
+                ui.separator();
 
-                    if self.format == ArchiveFormat::SevenZip && self.files.len() > 1 {
+                if self.archive_path.is_none() {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(90.0);
+                        ui.label(RichText::new("SilverArchive").size(25.0).strong().color(TEXT));
                         ui.add_space(8.0);
-                        ui.label(
-                            RichText::new("7Z admite un único origen por operación en esta versión. Selecciona una carpeta o cambia a ZIP para combinar elementos.")
-                                .size(11.0)
-                                .color(ACCENT),
-                        );
+                        ui.label(RichText::new("Open a .svra file to browse its contents.").size(13.0).color(MUTED));
+                        ui.add_space(18.0);
+                        if ui.button("Open SilverArchive").clicked() {
+                            open_clicked = true;
+                        }
+                    });
+                } else {
+                    let visible = self.visible_entries();
+                    let mut clicked_path: Option<String> = None;
+                    let mut double_clicked_folder: Option<String> = None;
+                    let ctrl = ui.input(|input| input.modifiers.ctrl);
+
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            if visible.is_empty() {
+                                ui.add_space(24.0);
+                                ui.label(RichText::new(if self.search.is_empty() { "This folder is empty." } else { "No matching items." }).color(MUTED));
+                            }
+
+                            for entry in &visible {
+                                ui.horizontal(|ui| {
+                                    let is_selected = self.selected.contains(&entry.path);
+                                    let name = entry_name(&entry.path);
+                                    let prefix = if entry.is_directory { "DIR   " } else { "FILE  " };
+                                    let response = ui.selectable_label(is_selected, format!("{prefix}{name}"));
+                                    if response.clicked() {
+                                        clicked_path = Some(entry.path.clone());
+                                    }
+                                    if response.double_clicked() && entry.is_directory {
+                                        double_clicked_folder = Some(entry.path.clone());
+                                    }
+
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(RichText::new(format_bytes(entry.packed_size)).size(10.0).color(MUTED));
+                                        ui.add_space(54.0);
+                                        let size = if entry.is_directory { folder_size(&self.entries, &entry.path) } else { entry.size };
+                                        ui.label(RichText::new(format_bytes(size)).size(10.0).color(MUTED));
+                                        ui.add_space(58.0);
+                                        ui.label(RichText::new(if entry.is_directory { "FOLDER" } else { "FILE" }).size(9.0).color(MUTED));
+                                    });
+                                });
+                                ui.separator();
+                            }
+                        });
+
+                    if let Some(path) = clicked_path {
+                        if ctrl {
+                            if !self.selected.insert(path.clone()) {
+                                self.selected.remove(&path);
+                            }
+                        } else {
+                            self.selected.clear();
+                            self.selected.insert(path.clone());
+                        }
+                        self.focused = self.selected.contains(&path).then_some(path);
+                    }
+                    if let Some(folder) = double_clicked_folder {
+                        navigate_folder = Some(folder);
                     }
                 }
 
-                ui.add_space(16.0);
-
-                if self.working {
-                    egui::Frame::new()
-                        .fill(PANEL)
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new("EN PROGRESO")
-                                        .size(9.0)
-                                        .strong()
-                                        .color(ACCENT),
-                                );
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    ui.label(
-                                        RichText::new(format!("{:.0}%", self.progress * 100.0))
-                                            .size(10.0)
-                                            .color(TEXT),
-                                    );
-                                });
-                            });
-                            ui.add(
-                                egui::ProgressBar::new(self.progress)
-                                    .desired_height(7.0)
-                                    .fill(ACCENT),
-                            );
-                            ui.label(
-                                RichText::new(&self.operation_message)
-                                    .size(10.0)
-                                    .color(MUTED),
-                            );
-                        });
-                } else if let Some((success, message)) = &self.last_result {
-                    egui::Frame::new()
-                        .fill(PANEL)
-                        .stroke(Stroke::new(1.0, BORDER))
-                        .corner_radius(egui::CornerRadius::same(10))
-                        .inner_margin(egui::Margin::same(12))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(if *success { "✓" } else { "!" })
-                                        .size(15.0)
-                                        .color(if *success { SUCCESS } else { ERROR }),
-                                );
-                                ui.label(
-                                    RichText::new(message)
-                                        .size(11.0)
-                                        .color(if *success { SUCCESS } else { ERROR }),
-                                );
-                            });
-                        });
-                } else {
-                    ui.label(
-                        RichText::new(&self.status_message)
-                            .size(10.0)
-                            .color(MUTED),
-                    );
+                if self.busy {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(&self.operation).size(10.0).color(MUTED));
+                    ui.add(egui::ProgressBar::new(self.progress).desired_height(6.0).fill(ACCENT));
                 }
             });
 
-        if request_add_files {
-            self.pick_files();
-        }
-        if request_add_folder {
-            self.pick_folder();
-        }
-        if request_create {
-            self.start_create();
-        }
-        if request_extract {
-            self.start_extract();
-        }
-        if clear_files && !self.working {
-            self.files.clear();
-            self.status_message = "Lista vacía".to_owned();
-        }
-        if let Some(index) = remove_index {
-            if index < self.files.len() && !self.working {
-                self.files.remove(index);
+        egui::TopBottomPanel::bottom("status_bar")
+            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(egui::Margin::symmetric(12, 7)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{} ITEMS", self.entries.len())).size(9.0).strong().color(MUTED));
+                    ui.separator();
+                    ui.label(RichText::new(format!("{} SELECTED", self.selected_count())).size(9.0).strong().color(MUTED));
+                    ui.separator();
+                    ui.label(RichText::new(&self.status).size(10.0).color(if self.status_error { BAD } else { MUTED }));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new("SILVERARCHIVE").size(9.0).strong().color(MUTED));
+                    });
+                });
+            });
+
+        if open_clicked {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("SilverArchive", &["svra"])
+                .pick_file()
+            {
+                self.open_archive(path);
             }
         }
+        if create_files_clicked {
+            self.create_from_files();
+        }
+        if create_folder_clicked {
+            self.create_from_folder();
+        }
+        if extract_selected_clicked {
+            self.extract_selected();
+        }
+        if extract_all_clicked {
+            self.extract_all();
+        }
+        if refresh_clicked {
+            self.refresh();
+        }
+        if navigate_root {
+            self.navigate_to(String::new());
+        }
+        if let Some(folder) = navigate_folder {
+            self.navigate_to(folder);
+        }
 
-        if self.working {
+        if self.busy {
             ctx.request_repaint_after(Duration::from_millis(80));
         }
     }
 }
 
-fn apply_theme(ctx: &egui::Context) {
+fn set_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
     visuals.panel_fill = BG;
     visuals.window_fill = PANEL;
     visuals.extreme_bg_color = BG;
-    visuals.faint_bg_color = PANEL_RAISED;
+    visuals.faint_bg_color = PANEL_HOVER;
     visuals.override_text_color = Some(TEXT);
-    visuals.selection.bg_fill = ACCENT.gamma_multiply(0.35);
+    visuals.selection.bg_fill = Color32::from_rgb(42, 73, 108);
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);
 
     visuals.widgets.noninteractive.bg_fill = PANEL;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-    visuals.widgets.inactive.bg_fill = PANEL_RAISED;
+    visuals.widgets.inactive.bg_fill = PANEL;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    visuals.widgets.hovered.bg_fill = Color32::from_rgb(39, 43, 56);
+    visuals.widgets.hovered.bg_fill = PANEL_HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
-    visuals.widgets.active.bg_fill = ACCENT.gamma_multiply(0.35);
+    visuals.widgets.active.bg_fill = Color32::from_rgb(35, 56, 82);
     visuals.widgets.active.bg_stroke = Stroke::new(1.0, ACCENT);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
-
     ctx.set_visuals(visuals);
+}
+
+fn detail_row(ui: &mut egui::Ui, key: &str, value: &str) {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(key).size(10.0).color(MUTED));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(value).size(10.0).strong().color(TEXT));
+        });
+    });
+}
+
+fn entry_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+fn parent_path(path: &str) -> &str {
+    path.rsplit_once('/').map(|(parent, _)| parent).unwrap_or("")
+}
+
+fn immediate_child(path: &str, parent: &str) -> bool {
+    let remainder = if parent.is_empty() {
+        path
+    } else {
+        let Some(remainder) = path.strip_prefix(&format!("{parent}/")) else {
+            return false;
+        };
+        remainder
+    };
+    !remainder.is_empty() && !remainder.contains('/')
+}
+
+fn folder_size(entries: &[ArchiveEntry], folder: &str) -> u64 {
+    entries.iter()
+        .filter(|entry| !entry.is_directory && entry.path.starts_with(&format!("{folder}/")))
+        .map(|entry| entry.size)
+        .sum()
+}
+
+fn folder_item_count(entries: &[ArchiveEntry], folder: &str) -> usize {
+    entries.iter()
+        .filter(|entry| entry.path.starts_with(&format!("{folder}/")))
+        .count()
 }
 
 fn format_bytes(bytes: u64) -> String {
@@ -788,7 +753,6 @@ fn format_bytes(bytes: u64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-
     if unit == 0 {
         format!("{value:.0} {}", UNITS[unit])
     } else {
@@ -799,15 +763,15 @@ fn format_bytes(bytes: u64) -> String {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1160.0, 760.0])
-            .with_min_inner_size([900.0, 620.0])
-            .with_title("RustRar"),
+            .with_inner_size([1320.0, 820.0])
+            .with_min_inner_size([1000.0, 650.0])
+            .with_title("SilverArchive"),
         ..Default::default()
     };
 
     eframe::run_native(
-        "RustRar",
+        "SilverArchive",
         options,
-        Box::new(|cc| Ok(Box::new(RustRarApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(SilverArchiveApp::new(cc)))),
     )
 }
