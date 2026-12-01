@@ -684,6 +684,27 @@ fn collect_entries(
     }
 
     entries.sort_by(|left, right| left.archive_path.cmp(&right.archive_path));
+
+    // Windows paths are case-insensitive. Do not create an archive that would
+    // contain a file used as the parent directory of another entry.
+    let file_paths = entries
+        .iter()
+        .filter(|entry| !entry.is_directory)
+        .map(|entry| entry.archive_path.to_lowercase())
+        .collect::<HashSet<_>>();
+    for entry in &entries {
+        let mut parent = entry.archive_path.to_lowercase();
+        while let Some(separator) = parent.rfind('/') {
+            parent.truncate(separator);
+            if file_paths.contains(&parent) {
+                return Err(format!(
+                    "La ruta {} necesita una carpeta llamada {}, pero ese nombre ya pertenece a un archivo.",
+                    entry.archive_path, parent
+                ));
+            }
+        }
+    }
+
     Ok((entries, total_size))
 }
 
@@ -698,7 +719,7 @@ fn normalize_archive_path(path: &Path) -> String {
 }
 
 fn unique_archive_path(path: String, used: &mut HashSet<String>) -> String {
-    if used.insert(path.clone()) {
+    if used.insert(path.to_lowercase()) {
         return path;
     }
 
@@ -716,7 +737,7 @@ fn unique_archive_path(path: String, used: &mut HashSet<String>) -> String {
             Some(parent) => parent.join(name).to_string_lossy().replace('\\', "/"),
             None => name,
         };
-        if used.insert(candidate.clone()) {
+        if used.insert(candidate.to_lowercase()) {
             return candidate;
         }
     }
@@ -863,7 +884,7 @@ fn invalid_archive(context: &'static str) -> impl FnOnce(std::io::Error) -> Stri
 
 #[cfg(test)]
 mod tests {
-    use super::{create_archive, extract_archive, validate_relative_path, MAGIC};
+    use super::{create_archive, extract_archive, unique_archive_path, validate_relative_path, MAGIC};
     use std::{fs, path::Path};
 
     #[test]
@@ -935,6 +956,13 @@ mod tests {
 
         assert_eq!(fs::read(destination.join("bundle").join("keep.txt")).expect("read kept file"), b"keep this");
         assert!(!destination.join("bundle").join("nested").join("skip.txt").exists());
+    }
+
+    #[test]
+    fn archive_names_are_unique_without_case_sensitivity() {
+        let mut used = std::collections::HashSet::new();
+        assert_eq!(unique_archive_path("Photo.png".to_owned(), &mut used), "Photo.png");
+        assert_eq!(unique_archive_path("photo.png".to_owned(), &mut used), "photo (2).png");
     }
 
     #[test]
