@@ -36,7 +36,7 @@ struct SourceEntry {
     is_directory: bool,
 }
 
-/// Creates a native RustRar archive. The SVRA container is our own versioned
+/// Creates a native SilverArchive archive. The SVRA container is our own versioned
 /// format; its independent 1 MiB blocks use the pure-Rust LZ4 block codec.
 pub fn create_archive<F>(
     inputs: &[PathBuf],
@@ -871,7 +871,7 @@ mod tests {
         let temporary = tempfile::tempdir().expect("temporary directory");
         let source = temporary.path().join("project");
         fs::create_dir_all(source.join("nested")).expect("create source tree");
-        fs::write(source.join("readme.txt"), b"RustRar custom format").expect("write text");
+        fs::write(source.join("readme.txt"), b"SilverArchive container").expect("write text");
         fs::write(source.join("nested").join("data.bin"), vec![42_u8; 80_000]).expect("write binary");
         fs::write(source.join("empty.dat"), b"").expect("write empty");
 
@@ -885,7 +885,7 @@ mod tests {
         extract_archive(&archive, &output, |_, _| {}).expect("extract SVRA");
         assert_eq!(
             fs::read(output.join("project").join("readme.txt")).expect("read restored text"),
-            b"RustRar custom format"
+            b"SilverArchive container"
         );
         assert_eq!(
             fs::read(output.join("project").join("nested").join("data.bin")).expect("read restored binary"),
