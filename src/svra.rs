@@ -201,6 +201,9 @@ pub fn list_entries(archive_path: &Path) -> Result<Vec<ArchiveEntry>, String> {
 
     let file = File::open(archive_path)
         .map_err(|error| format!("No se pudo abrir el archivo SVRA: {error}"))?;
+    let archive_length = file.metadata()
+        .map_err(|error| format!("No se pudo consultar el archivo SVRA: {error}"))?
+        .len();
     let mut reader = BufReader::with_capacity(BLOCK_SIZE, file);
 
     let mut magic = [0_u8; 4];
@@ -285,6 +288,9 @@ pub fn list_entries(archive_path: &Path) -> Result<Vec<ArchiveEntry>, String> {
 
             reader.seek(SeekFrom::Current(i64::from(stored_len)))
                 .map_err(invalid_archive("bloque incompleto"))?;
+            if reader.stream_position().map_err(io_error("comprobando el bloque"))? > archive_length {
+                return Err(format!("El bloque de datos de {path} está truncado."));
+            }
             remaining -= raw_len as u64;
             packed_size = packed_size.saturating_add(13 + u64::from(stored_len));
         }
@@ -363,6 +369,9 @@ where
 
     let file = File::open(archive_path)
         .map_err(|error| format!("No se pudo abrir el archivo SVRA: {error}"))?;
+    let archive_length = file.metadata()
+        .map_err(|error| format!("No se pudo consultar el archivo SVRA: {error}"))?
+        .len();
     let mut reader = BufReader::with_capacity(BLOCK_SIZE, file);
 
     let mut magic = [0_u8; 4];
@@ -467,6 +476,9 @@ where
                 }
                 reader.seek(SeekFrom::Current(i64::from(stored_len)))
                     .map_err(invalid_archive("bloque incompleto"))?;
+                if reader.stream_position().map_err(io_error("comprobando el bloque"))? > archive_length {
+                    return Err(format!("El bloque de datos de {raw_path} está truncado."));
+                }
                 remaining -= raw_len as u64;
             }
             if remaining != 0 {
