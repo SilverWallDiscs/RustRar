@@ -601,7 +601,7 @@ where
         }
     }
 
-    if extracted_total != declared_total_size {
+    if selected.is_none() && extracted_total != declared_total_size {
         return Err("El tamaño total del contenido no coincide con la cabecera SVRA.".to_owned());
     }
 
