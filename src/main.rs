@@ -61,7 +61,7 @@ impl Default for SilverArchiveApp {
             receiver: None,
             busy: false,
             progress: 0.0,
-            operation: "Ready".to_owned(),
+            operation: "Listo".to_owned(),
             status: "Abre un archivo SilverArchive o crea uno nuevo.".to_owned(),
             status_error: false,
         }
