@@ -343,7 +343,10 @@ impl eframe::App for SilverArchiveApp {
         if !self.busy {
             for file in dropped {
                 if let Some(path) = file.path {
-                    if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("svra")) {
+                    if path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("svra"))
+                    {
                         self.open_archive(path);
                         break;
                     }
