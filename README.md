@@ -18,7 +18,7 @@ SilverArchive creates, opens, inspects and extracts its own SVRA containers.
 
 CRC32 detects accidental corruption. It is not encryption or cryptographic authentication.
 
-See [SVRA_FORMAT.md](SVRA_FORMAT.md) for the binary format specification.
+See [SVRA_FORMAT.md](SVRA_FORMAT.md) for the binary format specification. Files produced by the earlier RRAR prototype are not compatible; changing their extension does not convert their contents.
 
 ## Explorer
 
