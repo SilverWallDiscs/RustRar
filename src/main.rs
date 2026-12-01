@@ -200,8 +200,8 @@ impl SilverArchiveApp {
                     message: message.to_owned(),
                 });
             })?;
-            Ok(TaskResult::Extraído {
-                message: format!("Extraído {} selected item(s).", paths.len()),
+            Ok(TaskResult::Extracted {
+                message: format!("Se extrajeron {} elementos seleccionados.", paths.len()),
             })
         });
     }
@@ -225,7 +225,7 @@ impl SilverArchiveApp {
                     message: message.to_owned(),
                 });
             })?;
-            Ok(TaskResult::Extraído {
+            Ok(TaskResult::Extracted {
                 message: format!("Archivo extraído en {}.", destination.display()),
             })
         });
@@ -273,11 +273,11 @@ impl SilverArchiveApp {
                             self.status_error = false;
                             self.operation = "Archivo listo".to_owned();
                         }
-                        Ok(TaskResult::Extraído { message }) => {
+                        Ok(TaskResult::Extracted { message }) => {
                             self.progress = 1.0;
                             self.status = message;
                             self.status_error = false;
-                            self.operation = "Extraction complete".to_owned();
+                            self.operation = "Extracción completa".to_owned();
                         }
                         Err(error) => {
                             self.status = error;
@@ -475,7 +475,7 @@ impl eframe::App for SilverArchiveApp {
                 } else if let Some(path) = &self.archive_path {
                     ui.label(RichText::new("Información del archivo").size(14.0).strong().color(TEXT));
                     ui.add_space(12.0);
-                    detail_row(ui, "Entries", &self.entries.len().to_string());
+                    detail_row(ui, "Elementos", &self.entries.len().to_string());
                     detail_row(ui, "Archivos", &self.entries.iter().filter(|entry| !entry.is_directory).count().to_string());
                     detail_row(ui, "Carpetas", &self.entries.iter().filter(|entry| entry.is_directory).count().to_string());
                     detail_row(ui, "Tamaño original", &format_bytes(self.total_original_size()));
@@ -503,7 +503,7 @@ impl eframe::App for SilverArchiveApp {
                             entry_name(&self.current_folder).to_owned()
                         };
                         ui.heading(RichText::new(title).size(20.0).color(TEXT));
-                        ui.label(RichText::new(format!("{} entries  /  {} original", self.entries.len(), format_bytes(self.total_original_size()))).size(10.0).color(MUTED));
+                        ui.label(RichText::new(format!("{} elementos  /  {} originales", self.entries.len(), format_bytes(self.total_original_size()))).size(10.0).color(MUTED));
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_sized([200.0, 28.0], egui::TextEdit::singleline(&mut self.search).hint_text("Buscar en el archivo"));
@@ -518,7 +518,7 @@ impl eframe::App for SilverArchiveApp {
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            if ui.selectable_label(self.current_folder.is_empty(), "Archive").clicked() {
+                            if ui.selectable_label(self.current_folder.is_empty(), "Archivo").clicked() {
                                 navigate_root = true;
                             }
                             let parts = self.current_folder.split('/').filter(|part| !part.is_empty()).collect::<Vec<_>>();
