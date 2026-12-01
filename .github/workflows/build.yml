@@ -1,4 +1,4 @@
-name: Build RustRar
+name: Build SilverArchive
 
 on:
   push:
@@ -36,6 +36,6 @@ jobs:
       - name: Upload executable
         uses: actions/upload-artifact@v4
         with:
-          name: RustRar-windows-x64
-          path: target/release/rust-rar.exe
+          name: SilverArchive-windows-x64
+          path: target/release/silverarchive.exe
           if-no-files-found: error
