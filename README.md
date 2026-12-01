@@ -1,65 +1,67 @@
-# RustRar
+# SilverArchive
 
-RustRar is a lightweight Windows-first archive manager written in Rust. It has a minimal obsidian-dark interface and a native archive format of its own: **.rrar**.
+A desktop file explorer dedicated to the native **SilverArchive (.svra)** format. Built with Rust and a restrained dark interface.
 
-The goal is to make common archive operations fast, straightforward and independent of installed archive utilities.
+SilverArchive is not a general-purpose ZIP/7Z frontend. It creates, opens, inspects and extracts its own SVRA containers.
 
-## Native RRAR format
+## The SVRA format
 
-- Custom `.rrar` container with a versioned binary header.
-- 1 MiB independent compression blocks.
-- Pure-Rust LZ4 block compression.
-- Per-block CRC32 checksums to detect damaged data.
-- Stores multiple files and folders, including empty files and nested directories.
-- Extracts one block at a time instead of loading an entire archive into memory.
-- Rejects unsafe paths, duplicate case-insensitive paths, Windows reserved names and symbolic-link directories.
-- Writes new archives and extracted files through temporary files before finalizing them.
+- A custom, versioned binary container identified by the `SVRA` signature.
+- Independent 1 MiB blocks compressed with LZ4.
+- Uncompressible blocks are stored raw instead of growing.
+- Per-block CRC32 checksums detect accidental data corruption.
+- Stores file and folder paths, empty folders and empty files.
+- The archive browser reads entry metadata and skips compressed payloads; it does not need to extract the archive just to browse its directory structure.
+- Selective extraction can skip all data blocks belonging to unselected files.
+- Unsafe paths and Windows-reserved names are rejected.
+- New archives and extracted files are written through temporary files before being finalized.
 
-The RRAR container is RustRar's own format. LZ4 is the compression codec used inside its blocks; it is not a ZIP or 7Z file with a renamed extension.
+CRC32 detects accidental corruption. It is not encryption or cryptographic authentication.
 
-See [RRAR_FORMAT.md](RRAR_FORMAT.md) for the version 1 binary specification.
+See [SVRA_FORMAT.md](SVRA_FORMAT.md) for the binary format specification.
 
-## Compatibility formats
+## Explorer
 
-| Format | Create | Extract |
-| --- | --- | --- |
-| RRAR | Native Rust engine | Native Rust engine |
-| ZIP | Yes | Yes |
-| 7Z | Yes | Yes |
-| RAR | No | With 7-Zip installed |
-| Other 7-Zip formats | No | With 7-Zip installed |
+- Open a `.svra` archive from the toolbar or by dropping it onto the window.
+- Browse folders using the left tree and breadcrumbs.
+- Search names and paths across the archive.
+- Inspect file size, stored size, compression savings and archive location.
+- Create a new archive from selected files or an entire folder.
+- Extract selected files/folders or the complete archive.
+
+The application intentionally focuses on SVRA only. ZIP, 7Z and RAR support are not included.
 
 ## Build
 
-Install Rust **1.93 or newer**, then run:
+Install Rust **1.93 or newer** and run:
 
 ```powershell
 cargo run --release
 ```
 
-To build the Windows executable:
+Build the Windows executable:
 
 ```powershell
 cargo build --release
 ```
 
-The executable is written to `target/release/rust-rar.exe`.
+The executable is written to `target/release/silverarchive.exe`.
 
 ## Tests
 
 ```powershell
-cargo test
+cargo test --all-targets
 ```
 
-The test suite includes RRAR round-trip coverage, path traversal rejection, corrupted-block detection and ZIP compatibility checks.
+Tests cover SVRA round trips, reading the archive index, selective extraction, path traversal rejection and corrupted block detection.
 
-## Performance
+## Performance and PressRs
 
-RRAR uses LZ4 because it is designed for fast block compression and decompression. Actual performance and compression ratio depend on CPU, storage, block size and input data. RustRar has not yet been benchmarked against WinRAR or NanaZip, so no universal speed advantage is claimed.
+SVRA uses LZ4 for speed-oriented compression. PressRs uses an LZW implementation. The projects' published figures were produced on different systems and datasets, so they are not a direct comparison. No speed advantage is guaranteed until both are benchmarked on the same files and hardware.
 
 ## Project status
 
-RRAR v1 is an initial format implementation. The file format is documented and versioned so future releases can add features without silently changing old archives.
+SVRA version 1 is an early format revision. The format is documented and versioned to support future extensions. Encryption, previewing file contents and archive updates are not implemented yet.
 
 ## License
 
