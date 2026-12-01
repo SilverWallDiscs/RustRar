@@ -2,7 +2,7 @@
 
 A desktop file explorer dedicated to the native **SilverArchive (.svra)** format. Built with Rust and a restrained dark interface.
 
-SilverArchive is not a general-purpose ZIP/7Z frontend. It creates, opens, inspects and extracts its own SVRA containers.
+SilverArchive creates, opens, inspects and extracts its own SVRA containers.
 
 ## The SVRA format
 
@@ -29,7 +29,7 @@ See [SVRA_FORMAT.md](SVRA_FORMAT.md) for the binary format specification.
 - Create a new archive from selected files or an entire folder.
 - Extract selected files/folders or the complete archive.
 
-The application intentionally focuses on SVRA only. ZIP, 7Z and RAR support are not included.
+The application is dedicated exclusively to the SVRA format.
 
 ## Build
 
