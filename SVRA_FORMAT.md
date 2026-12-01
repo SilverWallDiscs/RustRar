@@ -1,6 +1,6 @@
 # SVRA file format — version 1
 
-This document specifies the native RustRar archive container. All integer fields are unsigned little-endian values. Paths are UTF-8 and use forward slashes.
+This document specifies the native SilverArchive container. All integer fields are unsigned little-endian values. Paths are UTF-8 and use forward slashes.
 
 ## Header
 
