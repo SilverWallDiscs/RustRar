@@ -476,11 +476,11 @@ impl eframe::App for SilverArchiveApp {
                     ui.label(RichText::new("Información del archivo").size(14.0).strong().color(TEXT));
                     ui.add_space(12.0);
                     detail_row(ui, "Entries", &self.entries.len().to_string());
-                    detail_row(ui, "Files", &self.entries.iter().filter(|entry| !entry.is_directory).count().to_string());
-                    detail_row(ui, "Folders", &self.entries.iter().filter(|entry| entry.is_directory).count().to_string());
+                    detail_row(ui, "Archivos", &self.entries.iter().filter(|entry| !entry.is_directory).count().to_string());
+                    detail_row(ui, "Carpetas", &self.entries.iter().filter(|entry| entry.is_directory).count().to_string());
                     detail_row(ui, "Tamaño original", &format_bytes(self.total_original_size()));
                     if let Ok(metadata) = std::fs::metadata(path) {
-                        detail_row(ui, "Archive size", &format_bytes(metadata.len()));
+                        detail_row(ui, "Tamaño del archivo", &format_bytes(metadata.len()));
                     }
                     ui.add_space(12.0);
                     ui.label(RichText::new("UBICACIÓN DEL ARCHIVO").size(9.0).strong().color(MUTED));
@@ -579,7 +579,7 @@ impl eframe::App for SilverArchiveApp {
                                 ui.horizontal(|ui| {
                                     let is_selected = self.selected.contains(&entry.path);
                                     let name = entry_name(&entry.path);
-                                    let prefix = if entry.is_directory { "DIR   " } else { "ARCHIVO  " };
+                                    let prefix = if entry.is_directory { "CARPETA   " } else { "ARCHIVO  " };
                                     let response = ui.selectable_label(is_selected, format!("{prefix}{name}"));
                                     if response.clicked() {
                                         clicked_path = Some(entry.path.clone());
