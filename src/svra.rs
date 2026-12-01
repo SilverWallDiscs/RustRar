@@ -110,6 +110,9 @@ where
     let mut block_buffer = vec![0_u8; BLOCK_SIZE];
 
     for (entry_index, entry) in entries.iter().enumerate() {
+        validate_relative_path(&entry.archive_path).map_err(|error| {
+            format!("No se puede incluir {} en SVRA: {error}", entry.source.display())
+        })?;
         let path_bytes = entry.archive_path.as_bytes();
         if path_bytes.is_empty() || path_bytes.len() > MAX_PATH_BYTES {
             return Err(format!("La ruta es demasiado larga para SVRA: {}", entry.archive_path));
