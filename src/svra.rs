@@ -898,6 +898,46 @@ mod tests {
     }
 
     #[test]
+    fn archive_index_can_be_read_without_extracting_files() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let source = temporary.path().join("bundle");
+        fs::create_dir_all(source.join("nested")).expect("create nested folder");
+        fs::write(source.join("nested").join("hello.txt"), b"index test").expect("write data");
+        let archive = temporary.path().join("bundle.svra");
+
+        create_archive(&[source], &archive, |_, _| {}).expect("create archive");
+        let entries = super::list_entries(&archive).expect("read SVRA index");
+
+        assert!(entries.iter().any(|entry| entry.path == "bundle" && entry.is_directory));
+        let file = entries.iter().find(|entry| entry.path == "bundle/nested/hello.txt").expect("indexed file");
+        assert_eq!(file.size, 10);
+        assert!(file.packed_size > 0);
+    }
+
+    #[test]
+    fn selected_extraction_skips_other_files() {
+        let temporary = tempfile::tempdir().expect("temporary directory");
+        let source = temporary.path().join("bundle");
+        fs::create_dir_all(source.join("nested")).expect("create nested folder");
+        fs::write(source.join("keep.txt"), b"keep this").expect("write keep file");
+        fs::write(source.join("nested").join("skip.txt"), b"skip this").expect("write skipped file");
+
+        let archive = temporary.path().join("bundle.svra");
+        let destination = temporary.path().join("selected");
+        create_archive(&[source], &archive, |_, _| {}).expect("create archive");
+
+        super::extract_selected(
+            &archive,
+            &destination,
+            &["bundle/keep.txt".to_owned()],
+            |_, _| {},
+        ).expect("extract selected file");
+
+        assert_eq!(fs::read(destination.join("bundle").join("keep.txt")).expect("read kept file"), b"keep this");
+        assert!(!destination.join("bundle").join("nested").join("skip.txt").exists());
+    }
+
+    #[test]
     fn svras_reject_paths_that_escape_the_destination() {
         for unsafe_path in ["../outside.txt", "/rooted.txt", "C:/windows.txt", "folder\\..\\escape.txt"] {
             assert!(validate_relative_path(unsafe_path).is_err(), "{unsafe_path}");
